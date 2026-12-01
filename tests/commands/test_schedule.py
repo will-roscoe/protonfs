@@ -731,14 +731,18 @@ def test_cli_schedule_add_passes_deletions(repo: Path, monkeypatch) -> None:
     from protonfs.cli import main
 
     monkeypatch.chdir(repo)
-    monkeypatch.setattr("protonfs.commands.schedule._default_runner", FakeCrontab())
+    fake = FakeCrontab()
+    monkeypatch.setattr("protonfs.commands.schedule._default_runner", fake)
 
     result = CliRunner().invoke(
         main, ["schedule", "--add", "--every", "daily", "--command", "sync", "--deletions", "trash"]
     )
 
     assert result.exit_code == 0, result.output
-    assert sched.list_jobs(repo)[0].deletions == "trash"
+    job = sched.list_jobs(repo)[0]
+    assert job.deletions == "trash"
+    # the CLI must reach the patched runner, not the user's real crontab
+    assert f"{sched.MARKER}{job.id}" in fake.text
 
 
 # --- #197: a scheduled sync says what it does with local deletions -----------------------
@@ -841,11 +845,34 @@ def test_cli_schedule_add_passes_no_restore(repo: Path, monkeypatch) -> None:
     from protonfs.cli import main
 
     monkeypatch.chdir(repo)
-    monkeypatch.setattr("protonfs.commands.schedule._default_runner", FakeCrontab())
+    fake = FakeCrontab()
+    monkeypatch.setattr("protonfs.commands.schedule._default_runner", fake)
 
     result = CliRunner().invoke(
         main, ["schedule", "--add", "--every", "daily", "--command", "sync", "--no-restore"]
     )
 
     assert result.exit_code == 0, result.output
-    assert sched.list_jobs(repo)[0].no_restore is True
+    job = sched.list_jobs(repo)[0]
+    assert job.no_restore is True
+    assert f"{sched.MARKER}{job.id}" in fake.text
+
+
+def test_cli_schedule_uninstall_edits_the_patched_crontab(repo: Path, monkeypatch) -> None:
+    from click.testing import CliRunner
+
+    from protonfs.cli import main
+
+    monkeypatch.chdir(repo)
+    fake = FakeCrontab()
+    monkeypatch.setattr("protonfs.commands.schedule._default_runner", fake)
+    added = CliRunner().invoke(main, ["schedule", "--add", "--every", "daily", "--command", "push"])
+    assert added.exit_code == 0, added.output
+    job_id = sched.list_jobs(repo)[0].id
+    assert f"{sched.MARKER}{job_id}" in fake.text
+
+    removed = CliRunner().invoke(main, ["schedule", "--uninstall", job_id])
+
+    assert removed.exit_code == 0, removed.output
+    assert sched.MARKER not in fake.text
+    assert sched.list_jobs(repo) == []
