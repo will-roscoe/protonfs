@@ -490,7 +490,7 @@ def add_job(
     batch_size: int = DEFAULT_BATCH_SIZE,
     label: str = "",
     protonfs_bin: str | None = None,
-    runner=_default_runner,
+    runner=None,
     now: str | None = None,
     warn=None,
 ) -> ScheduledJob:
@@ -511,6 +511,8 @@ def add_job(
         ``defaults.deletions``.
     :param no_restore: pass ``--no-restore`` to a ``pull`` or ``sync`` job's pull, so a
         run leaves files deleted or moved locally for push instead of restoring them.
+    :param runner: runs each ``crontab`` command as ``runner(args, stdin=None)``; ``None`` uses
+        :func:`_default_runner`, looked up when called, so patching that name reaches the CLI too.
     :param warn: called with each warning-level conflict (the job is still added), and,
         for a ``sync`` job, with a note on what each run does with local deletions and
         diverged files when its options leave that implicit.
@@ -536,6 +538,8 @@ def add_job(
        deletions, or whose push keeps them on Drive, or that has no ``resolve``, is added
        with a note through ``warn`` (#197).
     """
+    if runner is None:
+        runner = _default_runner
     if not is_protonfs_repo(repo_root):
         raise ScheduleError(f"{repo_root} is not a protonfs repo (run `protonfs setup`).")
     if command not in COMMANDS:
@@ -681,11 +685,15 @@ def _check_options(
             raise ScheduleError("--keep must be 0 or more")
 
 
-def remove_job(repo_root: Path, id_or_index: str, *, runner=_default_runner) -> ScheduledJob:
+def remove_job(repo_root: Path, id_or_index: str, *, runner=None) -> ScheduledJob:
     """Uninstall a job by id or 1-based --list index: drop its crontab line, wrapper, entry.
 
+    :param runner: runs each ``crontab`` command; ``None`` uses :func:`_default_runner`, looked up
+        when called (as in :func:`add_job`).
     :raises ScheduleError: when no job matches.
     """
+    if runner is None:
+        runner = _default_runner
     jobs = _load_manifest(repo_root)
     job_id = _resolve_id(jobs, id_or_index)
     _crontab_remove_marker(f"{MARKER}{job_id}", runner)
@@ -696,7 +704,7 @@ def remove_job(repo_root: Path, id_or_index: str, *, runner=_default_runner) -> 
     return ScheduledJob(**data)
 
 
-def remove_all(repo_root: Path, *, runner=_default_runner) -> list[str]:
+def remove_all(repo_root: Path, *, runner=None) -> list[str]:
     """Remove every protonfs job for this repo. Returns the removed ids."""
     ids = list(_load_manifest(repo_root))
     for job_id in ids:

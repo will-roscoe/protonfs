@@ -21,6 +21,7 @@ how a push that never re-uploaded an appended file passed its regression test.
 from __future__ import annotations
 
 import hashlib
+import os
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -578,3 +579,29 @@ def no_keyring_bootstrap(monkeypatch):
     tests/test_secretservice.py clears this to test the bootstrap itself.
     """
     monkeypatch.setenv("PROTONFS_NO_KEYRING_BOOTSTRAP", "1")
+
+
+_BLOCKED_CRONTAB = """#!/bin/sh
+echo "crontab is blocked in the test suite (tests/conftest.py); inject a runner" >&2
+exit 1
+"""
+
+
+@pytest.fixture(scope="session")
+def _blocked_crontab_dir(tmp_path_factory) -> Path:
+    bin_dir = tmp_path_factory.mktemp("blocked-crontab")
+    script = bin_dir / "crontab"
+    script.write_text(_BLOCKED_CRONTAB)
+    script.chmod(0o755)
+    return bin_dir
+
+
+@pytest.fixture(autouse=True)
+def no_real_crontab(monkeypatch, _blocked_crontab_dir):
+    """Put a failing ``crontab`` first on PATH, so no test can edit the user's crontab.
+
+    Schedule tests inject a FakeCrontab; a test that reaches the real runner instead
+    now fails on the blocked binary rather than appending a line that points at a
+    pytest temp dir (239 such lines once piled up in a developer's crontab).
+    """
+    monkeypatch.setenv("PATH", f"{_blocked_crontab_dir}{os.pathsep}{os.environ.get('PATH', '')}")
