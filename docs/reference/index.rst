@@ -1106,7 +1106,8 @@ node after trashing it. proton-drive addresses a trashed node only by
 ``/trash/<basename>`` (no working UID addressing), so when two or more trashed
 items share a basename, protonfs cannot safely tell which is yours: it leaves
 the item trashed (still reversible) and reports the ambiguity rather than
-guessing. See :doc:`../guarantees` for the exact boundary.
+guessing. A single name match is deleted only if it also has the UID the node had before it was
+trashed; otherwise it stays in the trash. See :doc:`../guarantees` for the exact boundary.
 
 Examples::
 

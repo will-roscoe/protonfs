@@ -25,12 +25,15 @@ trashed — trash is reversible, so nothing is lost.
 
 from __future__ import annotations
 
+import logging
 from pathlib import PurePosixPath
 
 import click
 
 from protonfs.context import RepoContext
-from protonfs.drive import DriveTrashListTimeoutError, decrypted_name
+from protonfs.drive import DriveError, DriveTrashListTimeoutError, decrypted_name
+
+logger = logging.getLogger(__name__)
 
 
 def rm(
@@ -57,6 +60,9 @@ def rm(
     :raises click.ClickException: on a directory without ``recursive``, or a Drive error
         (including a same-basename trash ambiguity that blocks a safe permanent delete).
 
+    .. versionchanged:: 3.4.1
+       ``force`` deletes only when the single name match also has the node's UID.
+
     .. versionchanged:: 2.1.0
        Removes the path (and anything under it) from the remote manifest when the repo
        maintains one (#146).
@@ -76,6 +82,15 @@ def rm(
 
     entry = ctx.index.get(rel_path)
     remote_path = entry.remote_path if entry else f"{ctx.config.remote_root}/{rel_path}"
+
+    # --force: take the node's UID while it still has a path. It is the only thing that
+    # tells the trashed node apart from another /trash entry listed under its name.
+    node_uid = None
+    if force:
+        try:
+            node_uid = ctx.drive.node_uid(remote_path)
+        except DriveError as exc:
+            logger.debug("could not read the UID of %s: %s", remote_path, exc)
 
     reporter.item("trash", rel_path)
     ctx.drive.trash([remote_path])
@@ -98,6 +113,12 @@ def rm(
             matches = None
         if matches is None:
             pass
+        elif len(matches) == 1 and (node_uid is None or matches[0].get("uid") != node_uid):
+            click.echo(
+                f"'{name}' was trashed but NOT permanently deleted, because the only "
+                f"trashed item with that name could not be confirmed to be this one; "
+                f"it remains trashed and reversible."
+            )
         elif len(matches) == 1:
             reporter.item("delete", rel_path)
             ctx.drive.delete([f"/trash/{name}"])
