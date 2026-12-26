@@ -1903,3 +1903,20 @@ def test_find_folder_paths_caps_each_listing_at_the_remaining_budget(
     # First listing gets min(45, 10); the second only the 2 s left; a third is not started.
     assert seen == [10, 2]
     assert found == {} and complete is False
+
+
+def test_listing_a_file_is_classified_as_not_a_folder(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`filesystem list <file>` prints a bare `[` on stdout and the reason on stderr."""
+    from protonfs.drive import DriveNotAFolderError
+
+    def run(*args, **kwargs):
+        return subprocess.CompletedProcess(
+            args, 1, stdout="[\n", stderr="Invalid link type. Expected: folder, found: file\n"
+        )
+
+    client = DriveClient(binary="/usr/bin/proton-drive")
+    monkeypatch.setattr("protonfs.drive.shutil.which", lambda _: "/usr/bin/proton-drive")
+    monkeypatch.setattr(subprocess, "run", run)
+
+    with pytest.raises(DriveNotAFolderError):
+        client.list_with_backoff("/my-files/test/run5/a.ev", sleep=lambda _: None)

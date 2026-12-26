@@ -14,6 +14,7 @@ from pathlib import Path
 from protonfs import refreshstate
 from protonfs.context import RepoContext
 from protonfs.diff import SyncState, classify, within_subpath
+from protonfs.drive import DriveNotAFolderError
 from protonfs.ignore import IgnoreMatcher
 from protonfs.index import IndexEntry
 from protonfs.localscan import ScanEntry, scan
@@ -91,6 +92,10 @@ def refresh(
        A ``subpath`` naming a file is refreshed through its folder's listing; it used to
        be listed as a folder, which proton-drive refuses, so ``pull --refresh 'run/*'``
        failed with "unparseable output from proton-drive: '['".
+
+    .. versionchanged:: 3.4.1
+       A file only Drive knows of (neither indexed nor on disk) is also refreshed through
+       its folder's listing; ``pull --refresh`` of such a path used to fail as above.
 
     .. seealso:: :mod:`protonfs.refreshstate` for the resumable-frontier persistence.
     """
@@ -172,10 +177,23 @@ def refresh(
     manifest_seen = _manifest_before_walk(ctx) if persist and not scope else None
 
     reporter.phase("walking remote", root=remote_root)
-    try:
-        entries = ctx.drive.walk(
+
+    def _walk() -> list:
+        return ctx.drive.walk(
             remote_root, on_directory=_seed_directory, frontier=saved, on_progress=_save_progress
         )
+
+    try:
+        try:
+            entries = _walk()
+        except DriveNotAFolderError:
+            if not scope or walked != scope:
+                raise
+            # a file only Drive knows of (another machine pushed it): list its folder
+            walked = posixpath.dirname(scope) or None
+            remote_root = f"{ctx.config.remote_root}/{walked}" if walked else ctx.config.remote_root
+            saved = None
+            entries = _walk()
     except BaseException:
         # #33: keep what this pass seeded, and where it got to, for the next run
         if persist:

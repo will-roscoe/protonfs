@@ -128,6 +128,16 @@ class DriveError(RuntimeError):
     """
 
 
+class DriveNotAFolderError(DriveError):
+    """A ``filesystem list`` was given a path that is a file on Drive.
+
+    Only Drive knows this for a file the local tree and index have never seen, so callers
+    holding such a path list its parent folder instead.
+
+    .. versionadded:: 3.4.1
+    """
+
+
 class DriveLockError(DriveError):
     """proton-drive's local SQLite cache is locked by another proton-drive process (#136).
 
@@ -1067,6 +1077,9 @@ class DriveClient:
             blob = f"{stdout}\n{result.stderr}"
             if _is_lock_error(blob):
                 raise DriveLockError(_LOCK_ERROR_HINT) from exc
+            # listing a file: a bare "[" on stdout, the reason only on stderr
+            if "Expected: folder, found: file" in result.stderr:
+                raise DriveNotAFolderError(result.stderr.strip()) from exc
             raise DriveError(f"unparseable output from proton-drive: {stdout!r}") from exc
         if result.returncode != 0:
             message = json.dumps(parsed) if parsed else result.stderr.strip()
