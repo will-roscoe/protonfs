@@ -3,11 +3,15 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from protonfs import refreshstate
+from protonfs.commands.ls import remote_rel_paths
+from protonfs.commands.pull import pull
 from protonfs.commands.refresh import refresh
 from protonfs.config import init_config
 from protonfs.context import load_context
-from protonfs.drive import RemoteEntry
+from protonfs.drive import DriveNotAFolderError, RemoteEntry
 from protonfs.index import IndexEntry
 
 
@@ -410,3 +414,56 @@ def test_an_interrupted_refresh_never_saves_its_frontier_ahead_of_the_index(
     assert {f"run{i}/a" for i in range(5)} <= set(reloaded.all())
     saved = refreshstate.load_frontier(tmp_path, "/my-files/test")
     assert saved is not None and [tuple(x) for x in saved] == [("/my-files/test/run5", "uid5")]
+
+
+def _drive_holding_one_folder(make_fake_drive):
+    """A drive with `run5/{a,b}.ev` that, like proton-drive, refuses to list a file."""
+    fake = make_fake_drive(
+        walk_by_root={
+            "/my-files/test/run5": [
+                RemoteEntry("a.ev", is_dir=False, size=100),
+                RemoteEntry("b.ev", is_dir=False, size=200),
+            ]
+        }
+    )
+    listed = fake.walk
+
+    def walk(remote_root, **kwargs):
+        if remote_root.endswith(".ev"):
+            raise DriveNotAFolderError("Invalid link type. Expected: folder, found: file")
+        return listed(remote_root, **kwargs)
+
+    fake.walk = walk
+    return fake
+
+
+@pytest.mark.parametrize("persist", [True, False])
+def test_refresh_file_only_another_machine_has_seeds_it(
+    tmp_path: Path, make_fake_drive, persist: bool
+) -> None:
+    # Neither indexed nor on disk, so nothing local says the subpath is a file.
+    init_config(tmp_path, "/my-files/test")
+    ctx = load_context(tmp_path)
+    ctx.drive = _drive_holding_one_folder(make_fake_drive)
+
+    result = refresh(ctx, "run5/a.ev", prune=False, persist=persist)
+
+    assert result.seeded == 1
+    assert ctx.index.get("run5/a.ev").remote_path == "/my-files/test/run5/a.ev"
+    assert ctx.index.get("run5/b.ev") is None
+
+
+@pytest.mark.parametrize("command", ["pull --refresh", "pull --resolve", "ls --remote"])
+def test_commands_accept_a_file_only_another_machine_has(
+    tmp_path: Path, make_fake_drive, command: str
+) -> None:
+    init_config(tmp_path, "/my-files/test")
+    ctx = load_context(tmp_path)
+    ctx.drive = _drive_holding_one_folder(make_fake_drive)
+
+    if command == "pull --refresh":
+        assert pull(ctx, "run5/a.ev", None, dry_run=True, refresh=True).transferred_items == 1
+    elif command == "pull --resolve":
+        assert pull(ctx, "run5/a.ev", "remote", dry_run=True).transferred_items == 1
+    else:
+        assert list(remote_rel_paths(ctx, "run5/a.ev")) == ["run5/a.ev"]

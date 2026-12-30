@@ -468,6 +468,10 @@ this is always reversible via ``restore``. ``rm -f``/``--force`` additionally
 *attempts* a permanent delete of the now-trashed node, but only as a best-effort
 second step after the (always-succeeding) trash.
 
+**A name alone is never enough:** the UID of the node is read before it is trashed, and
+the permanent delete runs only if the single ``/trash`` entry with its name has that UID
+(a listing can be incomplete, or show an item under another item's name).
+
 **Boundary — duplicate basenames:** ``proton-drive``'s ``filesystem delete``
 addresses a trashed node only by its path under ``/trash`` (``/trash/<basename>``);
 there is no working way to target a specific trashed node by its stable UID (as

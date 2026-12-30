@@ -55,7 +55,10 @@ def test_rm_narrates_trash_and_delete(
             last_synced="2026-07-08T00:00:00+00:00",
         ),
     )
-    fake = make_fake_drive()
+    fake = make_fake_drive(
+        node_uids={"/my-files/test/dump_0001": "u1"},
+        trash_listing=[{"uid": "u1", "name": {"ok": True, "value": "dump_0001"}, "type": "file"}],
+    )
     ctx.drive = fake
     rep = recording_reporter_cls()
 
@@ -71,7 +74,10 @@ def test_rm_force_deletes_when_exactly_one_trash_match(tmp_path: Path, make_fake
     # that basename is in /trash (unambiguous).
     init_config(tmp_path, "/my-files/test")
     ctx = load_context(tmp_path)
-    fake = make_fake_drive()  # default listing: one entry per trashed basename
+    fake = make_fake_drive(
+        node_uids={"/my-files/test/dump_0001": "u1"},
+        trash_listing=[{"uid": "u1", "name": {"ok": True, "value": "dump_0001"}, "type": "file"}],
+    )
     ctx.drive = fake
 
     rm(ctx, "dump_0001", recursive=False, force=True, confirmed=True)
@@ -122,6 +128,30 @@ def test_rm_force_zero_trash_matches_informs_and_keeps_trashed(
     out = capsys.readouterr().out
     assert "dump_0001" in out
     assert "reversible" in out.lower()
+
+
+@pytest.mark.parametrize("own_uid", ["u1", None])
+def test_rm_force_single_name_match_of_another_node_is_not_deleted(
+    tmp_path: Path, capsys, make_fake_drive, own_uid
+) -> None:
+    # A /trash listing can be short, or show an item under another item's name, so a
+    # lone name match need not be the node just trashed. Without a matching uid (or with
+    # no uid to compare), leave it in the trash.
+    init_config(tmp_path, "/my-files/test")
+    ctx = load_context(tmp_path)
+    fake = make_fake_drive(
+        node_uids={"/my-files/test/dump_0001": own_uid} if own_uid else {},
+        trash_listing=[{"uid": "other", "name": {"ok": True, "value": "dump_0001"}}],
+    )
+    ctx.drive = fake
+
+    rm(ctx, "dump_0001", recursive=False, force=True, confirmed=True)
+
+    assert fake.trashed == ["/my-files/test/dump_0001"]
+    assert fake.deleted == []
+    out = capsys.readouterr().out
+    assert "NOT permanently deleted" in out
+    assert "reversible" in out
 
 
 def test_rm_directory_without_recursive_raises(tmp_path: Path, make_fake_drive) -> None:

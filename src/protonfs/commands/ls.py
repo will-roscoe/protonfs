@@ -20,7 +20,7 @@ from rich.table import Table
 
 from protonfs.context import RepoContext
 from protonfs.diff import DiffEntry, classify
-from protonfs.drive import RemoteEntry, decrypted_name
+from protonfs.drive import DriveNotAFolderError, RemoteEntry, decrypted_name
 from protonfs.ignore import IgnoreMatcher
 from protonfs.localscan import scan
 
@@ -57,15 +57,17 @@ def remote_rel_paths(ctx: RepoContext, subpath: str | None = None) -> dict[str, 
     if not subpath:
         return {e.rel_path: e for e in ctx.drive.walk(remote_root) if not e.is_dir}
 
-    if _subpath_is_file(ctx, subpath):
-        parent, _, name = subpath.rpartition("/")
-        walk_root = f"{remote_root}/{parent}" if parent else remote_root
-        return {
-            subpath: e for e in ctx.drive.walk(walk_root) if not e.is_dir and e.rel_path == name
-        }
+    if not _subpath_is_file(ctx, subpath):
+        try:
+            entries = ctx.drive.walk(f"{remote_root}/{subpath}")
+        except DriveNotAFolderError:
+            pass  # a file only Drive knows of (another machine pushed it)
+        else:
+            return {f"{subpath}/{e.rel_path}": e for e in entries if not e.is_dir}
 
-    result = {e.rel_path: e for e in ctx.drive.walk(f"{remote_root}/{subpath}") if not e.is_dir}
-    return {f"{subpath}/{rel}": entry for rel, entry in result.items()}
+    parent, _, name = subpath.rpartition("/")
+    walk_root = f"{remote_root}/{parent}" if parent else remote_root
+    return {subpath: e for e in ctx.drive.walk(walk_root) if not e.is_dir and e.rel_path == name}
 
 
 def collect_entries(
